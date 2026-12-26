@@ -20,6 +20,7 @@ import kotlin.math.abs
  *  - Reels player opened from the Reels tab / feed / Explore  → press Back.
  *  - Reels player opened from a DM, or straight from another app (a link in WhatsApp etc.)
  *    → allowed, but as soon as you swipe to the next reel → press Back.
+ *  - Reels feed has a daily window budget (see ReelTimeBudget). DM/link reels never touch it.
  *
  * Battery: outside Instagram the service only listens for "an app came to the front"
  * events. The detailed Instagram events are switched on only while Instagram is in front.
@@ -29,6 +30,7 @@ class ReelGuardService : AccessibilityService() {
     private lateinit var prefs: Prefs
     private lateinit var overlay: Overlay
     private lateinit var exploreCover: ExploreCover
+    private lateinit var budget: ReelTimeBudget
 
     // ---- which app is in front ----
     private var instagramInFront = false
@@ -59,6 +61,22 @@ class ReelGuardService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val relockCheck = Runnable { if (instagramInFront) checkScreen(SystemClock.uptimeMillis()) }
 
+    // ---- time budget ----
+    private val budgetTick = object : Runnable {
+        override fun run() {
+            if (!inViewer || !allowedSession) return
+            budget.consume(BUDGET_TICK_MS)
+            if (budget.openWindowRemainingMs <= 0L) {
+                budget.onWindowExhausted()
+                prefs.log("Reels window exhausted — cooldown started")
+                allowedSession = false
+                block(SystemClock.uptimeMillis(), "Reels time is up", "Reels time is up")
+            } else {
+                handler.postDelayed(this, BUDGET_TICK_MS)
+            }
+        }
+    }
+
     // ---- timing ----
     private var lastCheckAt = 0L
     private var lastBackAt = 0L
@@ -67,6 +85,7 @@ class ReelGuardService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = Prefs(this)
+        budget = ReelTimeBudget(this)
         overlay = Overlay(this)
         exploreCover = ExploreCover(this) { unlockExplore() }
         launcherPackages = findLaunchers()
@@ -330,18 +349,32 @@ class ReelGuardService : AccessibilityService() {
         baselineIndex = -1
         scrolledPx = 0
         backStreak = 0
-        allowedSession = !screen.reelsTabSelected && (cameFromDm || freshFromOutside)
 
-        if (allowedSession) {
+        val isDmOrLink = !screen.reelsTabSelected && (cameFromDm || freshFromOutside)
+
+        if (isDmOrLink) {
+            // DM / link single reel: always allowed, never touches the budget.
+            allowedSession = true
             prefs.incAllowed()
             prefs.log(if (cameFromDm) "Allowed a reel from a DM" else "Allowed a reel from a link")
+            return
+        }
+
+        // Reels feed / tab: consult the daily window budget.
+        if (budget.tryEnterReels()) {
+            allowedSession = true
+            prefs.log("Reels window open — ${budget.openWindowRemainingMs / 1000}s left")
+            handler.removeCallbacks(budgetTick)
+            handler.postDelayed(budgetTick, BUDGET_TICK_MS)
         } else {
-            val why = if (screen.reelsTabSelected) "Reels tab" else "opened from $lastScreen"
-            block(now, MSG_OFF, "Blocked Reels ($why)")
+            allowedSession = false
+            val msg = budget.blockReason()
+            block(now, msg, "Blocked Reels ($msg)")
         }
     }
 
     private fun endViewerSession() {
+        handler.removeCallbacks(budgetTick)
         inViewer = false
         allowedSession = false
         baselineIndex = -1
@@ -536,5 +569,6 @@ class ReelGuardService : AccessibilityService() {
         private const val RETRY_BACK_MS = 1000L
         private const val MAX_BACK_STREAK = 3
         private const val MAX_NODES = 800
+        private const val BUDGET_TICK_MS = 1000L
     }
 }

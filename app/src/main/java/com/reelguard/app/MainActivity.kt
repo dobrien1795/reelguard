@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.Switch
 import android.widget.TextView
@@ -21,6 +22,7 @@ class MainActivity : Activity() {
     private enum class State { ON, PAUSED, NOT_ACTIVE }
 
     private lateinit var prefs: Prefs
+    private lateinit var budget: ReelTimeBudget
 
     private lateinit var heroGlow: View
     private lateinit var heroShield: ImageView
@@ -33,6 +35,12 @@ class MainActivity : Activity() {
     private lateinit var exploreCard: View
     private lateinit var exploreHint: TextView
     private lateinit var exploreSwitch: Switch
+    private lateinit var budgetCard: View
+    private lateinit var budgetHint: TextView
+    private lateinit var budgetStatus: TextView
+    private lateinit var hardBlockSwitch: Switch
+    private lateinit var windowsPerDayInput: EditText
+    private lateinit var windowLengthInput: EditText
     private lateinit var statToday: TextView
     private lateinit var statTotal: TextView
     private lateinit var lastDot: View
@@ -52,6 +60,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         prefs = Prefs(this)
+        budget = ReelTimeBudget(this)
 
         heroGlow = findViewById(R.id.heroGlow)
         heroShield = findViewById(R.id.heroShield)
@@ -64,6 +73,12 @@ class MainActivity : Activity() {
         exploreCard = findViewById(R.id.exploreCard)
         exploreHint = findViewById(R.id.exploreHint)
         exploreSwitch = findViewById(R.id.exploreSwitch)
+        budgetCard = findViewById(R.id.budgetCard)
+        budgetHint = findViewById(R.id.budgetHint)
+        budgetStatus = findViewById(R.id.budgetStatus)
+        hardBlockSwitch = findViewById(R.id.hardBlockSwitch)
+        windowsPerDayInput = findViewById(R.id.windowsPerDayInput)
+        windowLengthInput = findViewById(R.id.windowLengthInput)
         statToday = findViewById(R.id.statToday)
         statTotal = findViewById(R.id.statTotal)
         lastDot = findViewById(R.id.lastDot)
@@ -98,6 +113,17 @@ class MainActivity : Activity() {
                 }
                 exploreSwitch.isEnabled -> exploreSwitch.toggle()
             }
+        }
+
+        hardBlockSwitch.setOnCheckedChangeListener { _, checked ->
+            if (prefs.hardBlock != checked) prefs.hardBlock = checked
+        }
+
+        windowsPerDayInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) saveBudgetInputs()
+        }
+        windowLengthInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) saveBudgetInputs()
         }
 
         findViewById<View>(R.id.resetCounters).setOnClickListener {
@@ -165,6 +191,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun saveBudgetInputs() {
+        val w = windowsPerDayInput.text.toString().toIntOrNull()
+        if (w != null && w != prefs.windowsPerDay) prefs.windowsPerDay = w
+        val m = windowLengthInput.text.toString().toIntOrNull()
+        if (m != null) {
+            val ms = m * 60_000L
+            if (ms != prefs.windowLengthMs) prefs.windowLengthMs = ms
+        }
+    }
+
     private fun refresh() {
         val state = when {
             !isServiceEnabled() -> State.NOT_ACTIVE
@@ -190,6 +226,42 @@ class MainActivity : Activity() {
             }
             hideExplore -> "Grid hidden · search still works"
             else -> "Off · Explore grid is visible"
+        }
+
+        budget.resetIfNewDay()
+        if (hardBlockSwitch.isChecked != prefs.hardBlock) hardBlockSwitch.isChecked = prefs.hardBlock
+        budgetCard.alpha = if (blocking) 1f else 0.5f
+        hardBlockSwitch.isEnabled = blocking
+        windowsPerDayInput.isEnabled = blocking && !prefs.hardBlock
+        windowLengthInput.isEnabled = blocking && !prefs.hardBlock
+
+        if (windowsPerDayInput.text.toString() != prefs.windowsPerDay.toString()) {
+            windowsPerDayInput.setText(prefs.windowsPerDay.toString())
+        }
+        val lenMin = (prefs.windowLengthMs / 60_000L).toInt()
+        if (windowLengthInput.text.toString() != lenMin.toString()) {
+            windowLengthInput.setText(lenMin.toString())
+        }
+
+        budgetHint.text = if (prefs.hardBlock) {
+            "Blocked completely"
+        } else {
+            "${prefs.windowsPerDay} × $lenMin min per day"
+        }
+
+        budgetStatus.text = when {
+            !blocking -> "Paused with Block Reels"
+            prefs.hardBlock -> "Reels feed is blocked unconditionally"
+            budget.coolingDown -> {
+                val m = ((budget.cooldownRemainingMs + 59_999L) / 60_000L).coerceAtLeast(1)
+                "Cooldown — next window in $m min"
+            }
+            budget.openWindowRemainingMs > 0L -> {
+                val s = (budget.openWindowRemainingMs / 1000L).coerceAtLeast(0)
+                "Window open — ${s / 60}m ${s % 60}s left · ${budget.windowsLeft} window(s) after this"
+            }
+            budget.windowsLeft > 0 -> "${budget.windowsLeft} window(s) left today"
+            else -> "No windows left today"
         }
 
         statToday.text = prefs.todayBlocked.toString()
@@ -226,6 +298,7 @@ class MainActivity : Activity() {
         openAccessibility.visibility = if (state == State.NOT_ACTIVE) View.VISIBLE else View.GONE
         toggleCard.visibility = if (state == State.NOT_ACTIVE) View.GONE else View.VISIBLE
         exploreCard.visibility = toggleCard.visibility
+        budgetCard.visibility = toggleCard.visibility
 
         val on = state == State.ON
         heroShield.imageTintList = ColorStateList.valueOf(if (on) accent else muted)

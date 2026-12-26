@@ -29,6 +29,21 @@ class Prefs(context: Context) {
     val exploreUnlocked: Boolean
         get() = exploreUnlockedUntil > System.currentTimeMillis()
 
+    /** Reels windows per day (1–20). */
+    var windowsPerDay: Int
+        get() = sp.getInt(KEY_WINDOWS_PER_DAY, 3)
+        set(value) = sp.edit().putInt(KEY_WINDOWS_PER_DAY, value.coerceIn(1, 20)).apply()
+
+    /** Length of one Reels window in milliseconds. */
+    var windowLengthMs: Long
+        get() = sp.getLong(KEY_WINDOW_LENGTH_MS, 10 * 60_000L)
+        set(value) = sp.edit().putLong(KEY_WINDOW_LENGTH_MS, value.coerceIn(60_000L, 120 * 60_000L)).apply()
+
+    /** When true, block the Reels feed unconditionally. */
+    var hardBlock: Boolean
+        get() = sp.getBoolean(KEY_HARD_BLOCK, false)
+        set(value) = sp.edit().putBoolean(KEY_HARD_BLOCK, value).apply()
+
     /** All-time scrolls stopped. */
     val blockedCount: Int
         get() = sp.getInt(KEY_BLOCKED, 0)
@@ -109,5 +124,8 @@ class Prefs(context: Context) {
         const val KEY_LAST_EVENT = "last_event"
         const val KEY_CAPTURE_REQ = "capture_requested"
         const val KEY_CAPTURED = "captured_ids"
+        const val KEY_WINDOWS_PER_DAY = "windows_per_day"
+        const val KEY_WINDOW_LENGTH_MS = "window_length_ms"
+        const val KEY_HARD_BLOCK = "hard_block"
     }
 }
