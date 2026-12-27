@@ -373,8 +373,7 @@ class ReelGuardService : AccessibilityService() {
             moved = settled && from != baselineIndex
             detail = "reel $baselineIndex → $from"
         } else {
-            // No pager index reported: do NOT assume a swipe. This was causing an extra reel
-            // to be allowed in DM and Explore.
+            // No pager index reported: do NOT assume a swipe.
             moved = false
             detail = "no index"
         }
@@ -467,8 +466,6 @@ class ReelGuardService : AccessibilityService() {
                         searchField = Rect().also { node.getBoundsInScreen(it) }
                         searchActive = isSearchActive(node)
                     }
-                    // Explore-grid reels: a player container inside the Explore tab.
-                    // If the Explore player IDs match, treat it as the Reels viewer (blocked by default).
                     if (Rules.matches(id, Rules.EXPLORE_REELS)) inViewer = true
                 }
             }
